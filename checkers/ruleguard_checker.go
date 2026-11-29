@@ -58,7 +58,8 @@ If flag is set, the value must be a comma-separated list of error conditions.
 	info.Note = "See https://github.com/quasilyte/go-ruleguard."
 
 	collection.AddChecker(&info, func(ctx *linter.CheckerContext) (linter.FileWalker, error) {
-		return newRuleguardChecker(&info, ctx)
+		checker, err := newRuleguardChecker(&info, ctx)
+		return checker, err
 	})
 }
 
@@ -81,31 +82,41 @@ func (e parseErrorHandler) failOnParseError(parseError error) bool {
 }
 
 func newErrorHandler(failOnErrorFlag string) (*parseErrorHandler, error) {
-	h := parseErrorHandler{
+	h := &parseErrorHandler{
 		failureConditions: make(map[string]func(err error) bool),
 	}
 	failOnErrorPredicates := map[string]func(error) bool{
-		"dsl":    func(err error) bool { var e *ruleguard.ImportError; return !errors.As(err, &e) },
-		"import": func(err error) bool { var e *ruleguard.ImportError; return errors.As(err, &e) },
-		"all":    func(_ error) bool { return true },
+		"dsl": func(err error) bool {
+			var e *ruleguard.ImportError
+			isDSL := !errors.As(err, &e)
+			return isDSL
+		},
+		"import": func(err error) bool {
+			var e *ruleguard.ImportError
+			isImport := errors.As(err, &e)
+			return isImport
+		},
+		"all": func(_ error) bool { return true },
 	}
 	for _, k := range strings.Split(failOnErrorFlag, ",") {
 		if k == "" {
 			continue
 		}
-		if p, ok := failOnErrorPredicates[k]; ok {
-			h.failureConditions[k] = p
-		} else {
-			// Wrong flag value.
-			supportedValues := []string{}
-			for key := range failOnErrorPredicates {
-				supportedValues = append(supportedValues, key)
-			}
-			return nil, fmt.Errorf("ruleguard init error: 'failOnError' flag '%s' is invalid. It must be a comma-separated list and supported values are '%s'",
-				k, strings.Join(supportedValues, ","))
+		predicate, ok := failOnErrorPredicates[k]
+		if ok {
+			h.failureConditions[k] = predicate
+			continue
 		}
+		// Wrong flag value.
+		supportedValues := []string{}
+		for key := range failOnErrorPredicates {
+			supportedValues = append(supportedValues, key)
+		}
+		flagErr := fmt.Errorf("ruleguard init error: 'failOnError' flag '%s' is invalid. It must be a comma-separated list and supported values are '%s'",
+			k, strings.Join(supportedValues, ","))
+		return nil, flagErr
 	}
-	return &h, nil
+	return h, nil
 }
 
 func newRuleguardChecker(info *linter.CheckerInfo, ctx *linter.CheckerContext) (*ruleguardChecker, error) {
@@ -196,7 +207,8 @@ func newRuleguardChecker(info *linter.CheckerInfo, ctx *linter.CheckerContext) (
 			case disabledGroups[g.Name]:
 				whyDisabled = "disabled by name (-disable flag)"
 			default:
-				if tag := inDisabledTags(g); tag != "" {
+				tag := inDisabledTags(g)
+				if tag != "" {
 					whyDisabled = fmt.Sprintf("disabled by %s tag (-disable flag)", tag)
 				}
 			}
@@ -208,34 +220,41 @@ func newRuleguardChecker(info *linter.CheckerInfo, ctx *linter.CheckerContext) (
 					debugPrint(fmt.Sprintf("(+) %s is enabled", g.Name))
 				}
 			}
-			return whyDisabled == ""
+			allow := whyDisabled == ""
+			return allow
 		},
 	}
 
 	loaded := 0
 	for _, filePattern := range filePatterns {
-		filenames, err := filepath.Glob(strings.TrimSpace(filePattern))
-		if err != nil {
+		pattern := strings.TrimSpace(filePattern)
+		filenames, globErr := filepath.Glob(pattern)
+		if globErr != nil {
 			// The only possible returned error is ErrBadPattern, when pattern is malformed.
-			log.Printf("ruleguard init error: %+v", err)
+			log.Printf("ruleguard init error: %+v", globErr)
 			continue
 		}
 		if len(filenames) == 0 {
-			return nil, fmt.Errorf("ruleguard init error: no file matching '%s'", strings.TrimSpace(filePattern))
+			matchErr := fmt.Errorf("ruleguard init error: no file matching '%s'", pattern)
+			return nil, matchErr
 		}
 		for _, filename := range filenames {
-			data, err := os.ReadFile(filename)
-			if err != nil {
-				if h.failOnParseError(err) {
-					return nil, fmt.Errorf("ruleguard init error: %+v", err)
+			data, readErr := os.ReadFile(filename)
+			if readErr != nil {
+				if h.failOnParseError(readErr) {
+					ruleErr := fmt.Errorf("ruleguard init error: %+v", readErr)
+					return nil, ruleErr
 				}
-				log.Printf("ruleguard init error, skip %s: %+v", filename, err)
+				log.Printf("ruleguard init error, skip %s: %+v", filename, readErr)
 			}
-			if err := engine.Load(loadContext, filename, bytes.NewReader(data)); err != nil {
-				if h.failOnParseError(err) {
-					return nil, fmt.Errorf("ruleguard init error: %+v", err)
+			reader := bytes.NewReader(data)
+			loadErr := engine.Load(loadContext, filename, reader)
+			if loadErr != nil {
+				if h.failOnParseError(loadErr) {
+					ruleErr := fmt.Errorf("ruleguard init error: %+v", loadErr)
+					return nil, ruleErr
 				}
-				log.Printf("ruleguard init error, skip %s: %+v", filename, err)
+				log.Printf("ruleguard init error, skip %s: %+v", filename, loadErr)
 			}
 			loaded++
 		}
@@ -298,7 +317,8 @@ func runRuleguardEngine(ctx *linter.CheckerContext, f *ast.File, e *ruleguard.En
 		reports = append(reports, r)
 	}
 
-	if err := e.Run(runCtx, f); err != nil {
+	err := e.Run(runCtx, f)
+	if err != nil {
 		// Normally this should never happen, but since
 		// we don't have a better mechanism to report errors,
 		// emit a warning.
@@ -306,7 +326,8 @@ func runRuleguardEngine(ctx *linter.CheckerContext, f *ast.File, e *ruleguard.En
 	}
 
 	sort.Slice(reports, func(i, j int) bool {
-		return reports[i].message < reports[j].message
+		less := reports[i].message < reports[j].message
+		return less
 	})
 	for _, report := range reports {
 		if report.fix.Replacement != nil {
