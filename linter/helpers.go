@@ -5,8 +5,6 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-
-	"github.com/go-toolsmith/astfmt"
 )
 
 type checkerProto struct {
@@ -72,14 +70,8 @@ func addChecker(info *CheckerInfo, constructor func(*CheckerContext) (FileWalker
 	proto := checkerProto{
 		info: info,
 		constructor: func(ctx *Context) (*Checker, error) {
-			c := &Checker{Info: info}
-			c.ctx = CheckerContext{
-				Context: ctx,
-				printer: astfmt.NewPrinter(ctx.FileSet),
-			}
-			var err error
-			c.fileWalker, err = constructor(&c.ctx)
-			return c, err
+			checker, err := NewCheckerWithWalker(ctx, info, constructor)
+			return checker, err
 		},
 	}
 

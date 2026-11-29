@@ -1,7 +1,6 @@
 package checkers
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"go/ast"
@@ -58,7 +57,7 @@ If flag is set, the value must be a comma-separated list of error conditions.
 	info.Note = "See https://github.com/quasilyte/go-ruleguard."
 
 	collection.AddChecker(&info, func(ctx *linter.CheckerContext) (linter.FileWalker, error) {
-		checker, err := newRuleguardChecker(&info, ctx)
+		checker, err := newRuleguardChecker(&info, ctx, nil)
 		return checker, err
 	})
 }
@@ -119,7 +118,7 @@ func newErrorHandler(failOnErrorFlag string) (*parseErrorHandler, error) {
 	return h, nil
 }
 
-func newRuleguardChecker(info *linter.CheckerInfo, ctx *linter.CheckerContext) (*ruleguardChecker, error) {
+func newRuleguardChecker(info *linter.CheckerInfo, ctx *linter.CheckerContext, compiled CompiledRuleguardFiles) (*ruleguardChecker, error) {
 	c := &ruleguardChecker{
 		ctx:        ctx,
 		debugGroup: info.Params.String("debug"),
@@ -247,8 +246,7 @@ func newRuleguardChecker(info *linter.CheckerInfo, ctx *linter.CheckerContext) (
 				}
 				log.Printf("ruleguard init error, skip %s: %+v", filename, readErr)
 			}
-			reader := bytes.NewReader(data)
-			loadErr := engine.Load(loadContext, filename, reader)
+			loadErr := compiled.load(engine, loadContext, filename, data)
 			if loadErr != nil {
 				if h.failOnParseError(loadErr) {
 					ruleErr := fmt.Errorf("ruleguard init error: %+v", loadErr)
