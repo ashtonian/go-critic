@@ -40,7 +40,9 @@ ci-generate:
 	@git diff --exit-code --quiet || (echo "Please run 'go generate ./...' to update precompiled rules."; false)
 
 ci-linter:
-	@curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/main/install.sh | sh -s -- -b $(GOPATH_DIR)/bin v2.13.2
+	@set -eu; installer=$$(mktemp); trap 'rm -f "$$installer"' EXIT; \
+		curl -fsSL --max-time 60 -o "$$installer" https://raw.githubusercontent.com/golangci/golangci-lint/25c5369a93aacb8cccea0d46e1569ca4a194564d/install.sh; \
+		sh "$$installer" -b "$(GOPATH_DIR)/bin" v2.15.0
 	@$(GOPATH_DIR)/bin/golangci-lint run
 	# cd tools && go install github.com/quasilyte/go-consistent
 	# @$(GOPATH_DIR)/bin/go-consistent ./...
