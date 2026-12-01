@@ -5,8 +5,6 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-
-	"github.com/go-toolsmith/astfmt"
 )
 
 type checkerProto struct {
@@ -26,13 +24,15 @@ func getCheckersInfo() []*CheckerInfo {
 		infoList = append(infoList, &infoCopy)
 	}
 	sort.Slice(infoList, func(i, j int) bool {
-		return infoList[i].Name < infoList[j].Name
+		less := infoList[i].Name < infoList[j].Name
+		return less
 	})
 	return infoList
 }
 
 func addChecker(info *CheckerInfo, constructor func(*CheckerContext) (FileWalker, error)) {
-	if _, ok := prototypes[info.Name]; ok {
+	_, registered := prototypes[info.Name]
+	if registered {
 		panic(fmt.Sprintf("checker with name %q already registered", info.Name))
 	}
 
@@ -47,13 +47,13 @@ func addChecker(info *CheckerInfo, constructor func(*CheckerContext) (FileWalker
 		}
 	}
 
-	trimDocumentation := func(info *CheckerInfo) {
+	trimDocumentation := func(checker *CheckerInfo) {
 		fields := []*string{
-			&info.Summary,
-			&info.Details,
-			&info.Before,
-			&info.After,
-			&info.Note,
+			&checker.Summary,
+			&checker.Details,
+			&checker.Before,
+			&checker.After,
+			&checker.Note,
 		}
 		for _, f := range fields {
 			*f = strings.TrimSpace(*f)
@@ -62,22 +62,16 @@ func addChecker(info *CheckerInfo, constructor func(*CheckerContext) (FileWalker
 
 	trimDocumentation(info)
 
-	if err := validateCheckerInfo(info); err != nil {
-		panic(err)
+	validationErr := validateCheckerInfo(info)
+	if validationErr != nil {
+		panic(validationErr)
 	}
 
 	proto := checkerProto{
 		info: info,
 		constructor: func(ctx *Context) (*Checker, error) {
-			var c Checker
-			c.Info = info
-			c.ctx = CheckerContext{
-				Context: ctx,
-				printer: astfmt.NewPrinter(ctx.FileSet),
-			}
-			var err error
-			c.fileWalker, err = constructor(&c.ctx)
-			return &c, err
+			checker, err := NewCheckerWithWalker(ctx, info, constructor)
+			return checker, err
 		},
 	}
 
@@ -89,7 +83,8 @@ func newChecker(ctx *Context, info *CheckerInfo) (*Checker, error) {
 	if !ok {
 		panic(fmt.Sprintf("checker with name %q not registered", info.Name))
 	}
-	return proto.constructor(ctx)
+	checker, err := proto.constructor(ctx)
+	return checker, err
 }
 
 func validateCheckerInfo(info *CheckerInfo) error {
@@ -100,8 +95,10 @@ func validateCheckerInfo(info *CheckerInfo) error {
 	}
 
 	for _, step := range steps {
-		if err := step(info); err != nil {
-			return fmt.Errorf("%q validation error: %v", info.Name, err)
+		err := step(info)
+		if err != nil {
+			validationErr := fmt.Errorf("%q validation error: %v", info.Name, err)
+			return validationErr
 		}
 	}
 	return nil
@@ -111,7 +108,8 @@ var validIdentRE = regexp.MustCompile(`^\w+$`)
 
 func validateCheckerName(info *CheckerInfo) error {
 	if !validIdentRE.MatchString(info.Name) {
-		return fmt.Errorf("checker name contains illegal chars")
+		validationErr := fmt.Errorf("checker name contains illegal chars")
+		return validationErr
 	}
 	return nil
 }
@@ -125,10 +123,12 @@ func validateCheckerTags(info *CheckerInfo) error {
 	tagSet := make(map[string]bool)
 	for _, tag := range info.Tags {
 		if tagSet[tag] {
-			return fmt.Errorf("duplicated tag %q", tag)
+			validationErr := fmt.Errorf("duplicated tag %q", tag)
+			return validationErr
 		}
 		if !validIdentRE.MatchString(tag) {
-			return fmt.Errorf("checker tag %q contains illegal chars", tag)
+			validationErr := fmt.Errorf("checker tag %q contains illegal chars", tag)
+			return validationErr
 		}
 		tagSet[tag] = true
 	}
