@@ -16,6 +16,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -30,6 +32,11 @@ jobs:
       - name: Commit into master
         uses: stefanzweifel/git-auto-commit-action@b863ae1933cb653a53c021fe36dbb774e1fb9403 # v5
         id: auto-commit-action
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: credential.https://github.com.helper
+          GIT_CONFIG_VALUE_0: '!gh auth git-credential'
         with:
           commit_message: auto generate doc [bot]
           file_pattern: ${{ env.PATH_OVERVIEW }}
@@ -41,4 +48,4 @@ jobs:
         run: |
           gh api repos/go-critic/go-critic.github.io/dispatches \
             --field event_type='update_doc' \
-            --field client_payload[content]="$(xz -z --stdout "$PATH_OVERVIEW" | base64 -w0)"
+            --field "client_payload[content]=$(xz -z --stdout "$PATH_OVERVIEW" | base64 -w0)"
