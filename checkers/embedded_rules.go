@@ -6,12 +6,15 @@ import (
 	"go/build"
 	"go/token"
 	"os"
+	"slices"
+	"strings"
 	"sync"
 
 	"github.com/go-critic/go-critic/checkers/rulesdata"
 	"github.com/go-critic/go-critic/linter"
 
 	"github.com/quasilyte/go-ruleguard/ruleguard"
+	"github.com/quasilyte/go-ruleguard/ruleguard/ir"
 )
 
 //go:generate go run ./rules/precompile.go -rules ./rules/rules.go -o ./rulesdata/rulesdata.go
@@ -25,7 +28,7 @@ type cachedEngine struct {
 
 	// Configuration needed to create the engine
 	fset         *token.FileSet
-	buildContext *build.Context
+	buildContext func() *build.Context
 	groupName    string
 	debug        bool
 }
@@ -43,7 +46,7 @@ func (ce *cachedEngine) get() (*ruleguard.Engine, error) {
 			},
 		}
 		engine := ruleguard.NewEngine()
-		engine.BuildContext = ce.buildContext
+		engine.BuildContext = ce.buildContext()
 		ce.err = engine.LoadFromIR(parseContext, "rules/rules.go", rulesdata.PrecompiledRules)
 		if ce.err == nil {
 			ce.engine = engine
@@ -53,38 +56,22 @@ func (ce *cachedEngine) get() (*ruleguard.Engine, error) {
 }
 
 func InitEmbeddedRules() error {
-	filename := "rules/rules.go"
-
 	fset := token.NewFileSet()
-	var groups []ruleguard.GoRuleGroup
-
-	var buildContext *build.Context
-
 	ruleguardDebug := os.Getenv("GOCRITIC_RULEGUARD_DEBUG") != ""
 
-	// First we create an Engine to parse all rules.
-	// We need it to get the structured info about our rules
-	// that will be used to generate checkers.
-	// We introduce an extra scope in hope that rootEngine
-	// will be garbage-collected after we don't need it.
-	// LoadedGroups() returns a slice copy and that's all what we need.
-	{
-		rootEngine := ruleguard.NewEngine()
-		rootEngine.InferBuildContext()
-		buildContext = rootEngine.BuildContext
+	// Inferring the build context runs "go env", so it waits for the first rule that is used.
+	buildContext := sync.OnceValue(func() *build.Context {
+		engine := ruleguard.NewEngine()
+		engine.InferBuildContext()
+		return engine.BuildContext
+	})
 
-		loadContext := &ruleguard.LoadContext{
-			Fset:         fset,
-			DebugImports: ruleguardDebug,
-			DebugPrint: func(s string) {
-				fmt.Println("debug:", s)
-			},
-		}
-		if err := rootEngine.LoadFromIR(loadContext, filename, rulesdata.PrecompiledRules); err != nil {
-			return fmt.Errorf("load embedded ruleguard rules: %w", err)
-		}
-		groups = rootEngine.LoadedGroups()
-	}
+	// The precompiled rules describe every group. Loading them into an engine
+	// would also type-check the packages that their filters name.
+	groups := slices.Clone(rulesdata.PrecompiledRules.RuleGroups)
+	slices.SortFunc(groups, func(a, b ir.RuleGroup) int {
+		return strings.Compare(a.Name, b.Name)
+	})
 
 	// For every rules group we create a cached engine holder.
 	// The engine will be created lazily on first use and then reused.
